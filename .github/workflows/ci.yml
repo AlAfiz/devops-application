@@ -45,7 +45,7 @@ jobs:
           tags: ghcr.io/alafiz/devops-api:${{ github.sha}}
 
       - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ghcr.io/alafiz/devops-api:${{ github.sha }}
           exit-code: "1"

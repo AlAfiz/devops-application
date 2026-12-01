@@ -16,6 +16,20 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the test tools
+        run: pip install flask ruff pytest
+      
+      - name: Runs the linter
+        run: ruff check .
+
+      - name: Run the tests suites
+        run: python -m pytest -v
+
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
@@ -23,9 +37,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       
-      - name: Build and push Docker images
+      - name: Build Docker images
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: ${{ github.event_name != 'pull_request'}}
+          load: true
           tags: ghcr.io/alafiz/devops-api:${{ github.sha}}
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ghcr.io/alafiz/devops-api:${{ github.sha }}
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+      
+      - name: Push Docker image to GHCR
+        if: github.event_name != 'pull_request'
+        run: docker push ghcr.io/alafiz/devops-api:${{ github.sha }}

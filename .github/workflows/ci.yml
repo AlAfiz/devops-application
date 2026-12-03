@@ -23,7 +23,7 @@ jobs:
 
       - name: Install the test tools
         run: pip install flask ruff pytest
-      
+
       - name: Runs the linter
         run: ruff check .
 
@@ -36,7 +36,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      
+
       - name: Build Docker images
         uses: docker/build-push-action@v6
         with:
@@ -51,7 +51,38 @@ jobs:
           exit-code: "1"
           severity: "CRITICAL,HIGH"
           ignore-unfixed: true
-      
+
       - name: Push Docker image to GHCR
         if: github.event_name != 'pull_request'
-        run: docker push ghcr.io/alafiz/devops-api:${{ github.sha }}
+        run: |
+          docker push ghcr.io/alafiz/devops-api:${{ github.sha }}
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/alafiz/devops-api:${{ github.sha }} | cut -d'@' -f2)
+          echo "IMAGE_DIGEST=$DIGEST" >> "$GITHUB_ENV"
+      - name: Checkout devops-gitops
+        if: github.event_name != 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          repository: Alafiz/devops-gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+      - name: Update dev overlay image digest
+        if: github.event_name != 'pull_request'
+        working-directory: gitops/overlays/dev
+        run: |
+          kustomize edit set image ghcr.io/alafiz/devops-api=ghcr.io/alafiz/devops-api@${{ env.IMAGE_DIGEST }}
+      - name: Create a Pull request in devops-gitops
+        if: github.event_name != 'pull_request'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+          branch: chore/promote-dev-image
+          commit-message: "chore(dev): promote devops-api to ${{ github.sha }}"
+          delete-branch: true
+          title: "chore(dev): promote devops-api ${{ env.IMAGE_DIGEST }}"
+          body: |
+            Automated image promotion triggered by `AlAfiz/devops-application@${{ github.sha }}`.
+
+            - **Environment:** `dev`
+            - **Image:** `ghcr.io/alafiz/devops-api@${{ env.IMAGE_DIGEST }}`
+            - **Checks Passed:** Ruff lint, Pytest suite, Trivy `CRITICAL`/`HIGH` vulnerability scan

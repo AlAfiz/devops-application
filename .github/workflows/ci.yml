@@ -22,7 +22,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install the test tools
-        run: pip install flask ruff pytest
+        run: pip install --no-cache-dir -r requirements.txt ruff pytest
 
       - name: Runs the linter
         run: ruff check .

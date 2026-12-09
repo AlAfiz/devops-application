@@ -1,8 +1,18 @@
 from prometheus_client import CONTENT_TYPE_LATEST
+from prometheus_client.parser import text_string_to_metric_families
 
 from app import app
 
 client = app.test_client()
+
+
+def _find_samples(metrics_text, sample_name):
+    samples = []
+    for family in text_string_to_metric_families(metrics_text):
+        for sample in family.samples:
+            if sample.name == sample_name:
+                samples.append(sample)
+    return samples
 
 
 def test_healthz():
@@ -29,11 +39,19 @@ def test_metrics_records_healthz_and_excludes_metrics_route():
     assert health_response.status_code == 200
 
     body = client.get("/metrics").get_data(as_text=True)
-    assert 'http_requests_total{method="GET",endpoint="/healthz",status="200"}' in body
-    assert (
-        'http_request_duration_seconds_count{method="GET",endpoint="/healthz"}' in body
+    request_samples = _find_samples(body, "http_requests_total")
+    duration_samples = _find_samples(body, "http_request_duration_seconds_count")
+
+    assert any(
+        s.labels == {"method": "GET", "endpoint": "/healthz", "status": "200"}
+        and s.value >= 1.0
+        for s in request_samples
     )
-    assert 'endpoint="/metrics"' not in body
+    assert any(
+        s.labels == {"method": "GET", "endpoint": "/healthz"} and s.value >= 1.0
+        for s in duration_samples
+    )
+    assert all(s.labels.get("endpoint") != "/metrics" for s in request_samples)
 
 
 def test_metrics_uses_unmatched_label_for_404():
@@ -42,7 +60,11 @@ def test_metrics_uses_unmatched_label_for_404():
     assert not_found_response.status_code == 404
 
     body = client.get("/metrics").get_data(as_text=True)
-    assert (
-        'http_requests_total{method="GET",endpoint="unmatched",status="404"}' in body
+    request_samples = _find_samples(body, "http_requests_total")
+
+    assert any(
+        s.labels == {"method": "GET", "endpoint": "unmatched", "status": "404"}
+        and s.value >= 1.0
+        for s in request_samples
     )
     assert raw_path not in body

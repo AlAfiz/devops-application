@@ -10,4 +10,4 @@ RUN useradd --system --no-create-home zacks \
     && mkdir -p "${PROMETHEUS_MULTIPROC_DIR}" \
     && chown -R zacks "${PROMETHEUS_MULTIPROC_DIR}"
 USER zacks
-CMD ["gunicorn","-c", "gunicorn.conf.py", "--workers", "2", "--threads", "2", "--bind", "0.0.0.0:8080", "app:app"]
+CMD ["gunicorn", "-c", "gunicorn.conf.py", "--workers", "2", "--threads", "2", "--bind", "0.0.0.0:8080", "app:app"]

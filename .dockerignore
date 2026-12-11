@@ -5,3 +5,12 @@ __pycache__
 README.md
 .env
 test_app.py
+.venv
+venv
+.pytest_cache
+.ruff_cache
+.github
+.env.*
+*.pyo
+*.pyd
+**/__pycache__

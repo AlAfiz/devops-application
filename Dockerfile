@@ -13,7 +13,7 @@ RUN /opt/venv/bin/pip install --no-cache-dir --no-compile -r requirements.txt \
 
 # STAGE 2: Final stage to run the application
 FROM alpine:3.23 AS runtime
-RUN apk add --no-cache python3 '!pyc'
+RUN apk add --no-cache python3 '!pyc' && apk upgrade --no-cache
 WORKDIR /app
 ENV PATH="/opt/venv/bin:${PATH}"
 ENV PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc

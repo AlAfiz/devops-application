@@ -1,19 +1,16 @@
 # STAGE 1: Temporary build stage to install dependencies
 FROM alpine:3.23 AS builder
-ENV PYTHONDONTWRITEBYTECODE=1
 RUN apk add --no-cache python3 py3-pip
 RUN python3 -m venv /opt/venv
 WORKDIR /app
 COPY requirements.txt .
-RUN /opt/venv/bin/pip install --no-cache-dir --no-compile -r requirements.txt \
-    && /opt/venv/bin/pip uninstall -y pip \
-    && find /opt/venv -type d -name "__pycache__" -exec rm -rf {} + \
-    && find /opt/venv -type f -name "*.py[co]" -delete
+RUN /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
+    && /opt/venv/bin/pip uninstall -y pip
 
 
 # STAGE 2: Final stage to run the application
 FROM alpine:3.23 AS runtime
-RUN apk add --no-cache python3 '!pyc' && apk upgrade --no-cache
+RUN apk add --no-cache python3 && apk upgrade --no-cache
 WORKDIR /app
 ENV PATH="/opt/venv/bin:${PATH}"
 ENV PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc

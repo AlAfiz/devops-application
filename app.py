@@ -1,7 +1,9 @@
+import logging
 import os
 import socket
 import time
 
+import redis
 from flask import Flask, Response, g, jsonify, request
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -13,10 +15,12 @@ from prometheus_client import (
 )
 
 app = Flask(__name__)
+logger = logging.getLogger(__name__)
 
 APP_VERSION = os.getenv("APP_VERSION", "1.0.0")
 ENVIRONMENT = os.getenv("ENVIRONMENT", "local")
 REQUEST_COUNT = 0
+_redis_client = None
 
 HTTP_REQUESTS_TOTAL = Counter(
     "http_requests_total",
@@ -29,6 +33,29 @@ HTTP_REQUEST_DURATION_SECONDS = Histogram(
     "HTTP request duration in seconds",
     ["method", "endpoint"],
 )
+
+REDIS_ERRORS_TOTAL = Counter(
+    "redis_errors_total",
+    "Total Redis operation failures in devops-api",
+    ["operation"],
+)
+
+
+def get_redis_client():
+    global _redis_client
+    host = os.getenv("REDIS_HOST", "").strip()
+    if not host:
+        return None
+    if _redis_client is None:
+        port = int(os.getenv("REDIS_PORT", "6379"))
+        _redis_client = redis.Redis(
+            host=host,
+            port=port,
+            socket_connect_timeout=1,
+            socket_timeout=1,
+            decode_responses=True,
+        )
+    return _redis_client
 
 
 @app.before_request
@@ -60,14 +87,30 @@ def _record_request_metrics(response):
 @app.route("/")
 def home():
     global REQUEST_COUNT
-    REQUEST_COUNT += 1
+    client = get_redis_client()
+    if client is not None:
+        try:
+            count = client.incr("devops_api:requests_served")
+            storage = "redis"
+        except redis.RedisError as exc:
+            logger.warning("Redis INCR failed, falling back to memory: %s", exc)
+            REDIS_ERRORS_TOTAL.labels(operation="incr").inc()
+            REQUEST_COUNT += 1
+            count = REQUEST_COUNT
+            storage = "memory-fallback"
+    else:
+        REQUEST_COUNT += 1
+        count = REQUEST_COUNT
+        storage = "memory"
+
     return jsonify(
         {
             "service": "devops-api",
             "version": APP_VERSION,
             "environment": ENVIRONMENT,
             "hostname": socket.gethostname(),
-            "requests_served": REQUEST_COUNT,
+            "requests_served": count,
+            "storage": storage,
         }
     )
 
@@ -75,6 +118,20 @@ def home():
 @app.route("/healthz")
 def healthz():
     return jsonify({"status": "ok"}), 200
+
+
+@app.route("/readyz")
+def readyz():
+    client = get_redis_client()
+    if client is None:
+        return jsonify({"status": "ready", "redis": "disabled"}), 200
+    try:
+        client.ping()
+        return jsonify({"status": "ready", "redis": "connected"}), 200
+    except redis.RedisError as exc:
+        logger.warning("Redis PING failed on /readyz: %s", exc)
+        REDIS_ERRORS_TOTAL.labels(operation="ping").inc()
+        return jsonify({"status": "degraded", "redis": "unreachable"}), 503
 
 
 @app.route("/metrics")

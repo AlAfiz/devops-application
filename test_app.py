@@ -1,6 +1,10 @@
+from unittest.mock import MagicMock
+
+import redis
 from prometheus_client import CONTENT_TYPE_LATEST
 from prometheus_client.parser import text_string_to_metric_families
 
+import app as app_module
 from app import app
 
 client = app.test_client()
@@ -68,3 +72,57 @@ def test_metrics_uses_unmatched_label_for_404():
         for s in request_samples
     )
     assert raw_path not in body
+
+
+def test_readyz_when_redis_disabled(monkeypatch):
+    monkeypatch.delenv("REDIS_HOST", raising=False)
+    monkeypatch.setattr(app_module, "_redis_client", None)
+
+    response = client.get("/readyz")
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "ready", "redis": "disabled"}
+
+
+def test_home_and_readyz_with_connected_redis(monkeypatch):
+    mock_redis = MagicMock()
+    mock_redis.incr.return_value = 42
+    mock_redis.ping.return_value = True
+    monkeypatch.setattr(app_module, "get_redis_client", lambda: mock_redis)
+
+    home_res = client.get("/")
+    assert home_res.status_code == 200
+    assert home_res.get_json()["requests_served"] == 42
+    assert home_res.get_json()["storage"] == "redis"
+
+    ready_res = client.get("/readyz")
+    assert ready_res.status_code == 200
+    assert ready_res.get_json() == {"status": "ready", "redis": "connected"}
+
+
+def test_home_degrades_gracefully_on_redis_error(monkeypatch):
+    mock_redis = MagicMock()
+    mock_redis.incr.side_effect = redis.ConnectionError("connection refused")
+    monkeypatch.setattr(app_module, "get_redis_client", lambda: mock_redis)
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.get_json()["storage"] == "memory-fallback"
+
+    body = client.get("/metrics").get_data(as_text=True)
+    error_samples = _find_samples(body, "redis_errors_total")
+    assert any(
+        s.labels == {"operation": "incr"} and s.value >= 1.0 for s in error_samples
+    )
+
+
+def test_readyz_returns_503_but_healthz_stays_200_on_redis_error(monkeypatch):
+    mock_redis = MagicMock()
+    mock_redis.ping.side_effect = redis.ConnectionError("connection refused")
+    monkeypatch.setattr(app_module, "get_redis_client", lambda: mock_redis)
+
+    ready_res = client.get("/readyz")
+    assert ready_res.status_code == 503
+    assert ready_res.get_json() == {"status": "degraded", "redis": "unreachable"}
+
+    health_res = client.get("/healthz")
+    assert health_res.status_code == 200

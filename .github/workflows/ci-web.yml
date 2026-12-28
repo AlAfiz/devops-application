@@ -1,0 +1,66 @@
+name: CI build and Push (web)
+on:
+  push:
+    branches:
+      - main
+    paths: ["web/**", ".github/workflows/ci-web.yml"]
+  pull_request:
+    branches:
+      - main
+    paths: ["web/**", ".github/workflows/ci-web.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the test tools
+        run: pip install --no-cache-dir -r web/requirements.txt ruff pytest
+
+      - name: Runs the linter
+        run: ruff check web/
+
+      - name: Run the tests suites
+        working-directory: web
+        run: python -m pytest -v
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Docker images
+        uses: docker/build-push-action@v6
+        with:
+          context: ./web
+          load: true
+          tags: ghcr.io/alafiz/devops-web:${{ github.sha }}
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ghcr.io/alafiz/devops-web:${{ github.sha }}
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+
+      - name: Push Docker image to GHCR
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push ghcr.io/alafiz/devops-web:${{ github.sha }}
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/alafiz/devops-web:${{ github.sha }} | cut -d'@' -f2)
+          echo "IMAGE_DIGEST=$DIGEST" >> "$GITHUB_ENV"
+          echo "Pushed image: ghcr.io/alafiz/devops-web@$DIGEST"

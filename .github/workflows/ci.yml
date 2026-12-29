@@ -3,9 +3,12 @@ on:
   push:
     branches:
       - main
+    paths-ignore: ["web/**", ".github/workflows/ci-web.yml", "README.md"]
   pull_request:
     branches:
       - main
+    paths-ignore: ["web/**", ".github/workflows/ci-web.yml", "README.md"]
+  workflow_dispatch:
 permissions:
   contents: read
   packages: write

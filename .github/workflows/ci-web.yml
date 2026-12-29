@@ -64,3 +64,31 @@ jobs:
           DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/alafiz/devops-web:${{ github.sha }} | cut -d'@' -f2)
           echo "IMAGE_DIGEST=$DIGEST" >> "$GITHUB_ENV"
           echo "Pushed image: ghcr.io/alafiz/devops-web@$DIGEST"
+      - name: Checkout devops-gitops
+        if: github.event_name != 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          repository: Alafiz/devops-gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+      - name: Update dev overlay image digest
+        if: github.event_name != 'pull_request'
+        working-directory: gitops/overlays/dev
+        run: |
+          kustomize edit set image ghcr.io/alafiz/devops-web=ghcr.io/alafiz/devops-web@${{ env.IMAGE_DIGEST }}
+      - name: Create a Pull request in devops-gitops
+        if: github.event_name != 'pull_request'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+          branch: chore/promote-dev-web-image
+          commit-message: "chore(dev): promote devops-web to ${{ github.sha }}"
+          delete-branch: true
+          title: "chore(dev): promote devops-web ${{ env.IMAGE_DIGEST }}"
+          body: |
+            Automated image promotion triggered by `AlAfiz/devops-application@${{ github.sha }}`.
+
+            - **Environment:** `dev`
+            - **Image:** `ghcr.io/alafiz/devops-web@${{ env.IMAGE_DIGEST }}`
+            - **Checks Passed:** Ruff lint, Pytest suite, Trivy `CRITICAL`/`HIGH` vulnerability scan
